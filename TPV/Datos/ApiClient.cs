@@ -15,25 +15,27 @@ public static class ApiClient
     private record RespuestaApi(string Message, string Detail, UsuarioApi Data, List<MesaApi> DataList);
 
     private static readonly string UrlBase =
-        (Environment.GetEnvironmentVariable("TPV_API_URL") ?? "http://localhost:5044") + "/api/";
+        (Environment.GetEnvironmentVariable("TPV_API_URL") ?? "http://192.168.2.2:5000") + "/api/";
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(8) };
 
-    public static async Task<ResultadoLogin> LoginAsync(string contraseña)
-    {
-        if (!int.TryParse(contraseña, out var numero))
-            return new ResultadoLogin(null, "La contraseña debe ser numérica.");
+    public static async Task<ResultadoLogin> LoginAsync(string contraseña) {
 
-        var (datos, error) = await LlamarAsync(() => Http.PostAsJsonAsync(UrlBase + "erabiltzailea", new { pasahitza = numero }));
+        if (string.IsNullOrEmpty(contraseña) || !System.Text.RegularExpressions.Regex.IsMatch(contraseña, @"^\d{5,9}$"))
+            return new ResultadoLogin(null, "Pasahitza ID-a eta 4 zenbaki izan behar da.");
+
+        var cuerpo = new Dictionary<string, string> { ["Pasahitza"] = contraseña };
+
+        var (datos, error) = await LlamarAsync(() => Http.PostAsJsonAsync(UrlBase + "erabiltzailea/", cuerpo));
         if (error != null) return new ResultadoLogin(null, error);
-        if (datos.Data == null) return new ResultadoLogin(null, "Respuesta inesperada de la API.");
+        if (datos.Data == null) return new ResultadoLogin(null, "Erantzuna hutsik dago.");
 
         return new ResultadoLogin(new Usuario(datos.Data.Id, datos.Data.Izena, datos.Data.Rol), null);
     }
 
     public static async Task<ResultadoMesas> MesasAsync()
     {
-        var (datos, error) = await LlamarAsync(() => Http.GetAsync(UrlBase + "mahaia"));
+        var (datos, error) = await LlamarAsync(() => Http.GetAsync(UrlBase + "erabiltzailea/"));
         if (error != null) return new ResultadoMesas(null, error);
 
         var mesas = (datos.DataList ?? new()).Select(m => new Mesa(m.Id, m.Kapazitate_max, EstadoDe(m.Egoera))).ToList();
@@ -52,6 +54,11 @@ public static class ApiClient
         try
         {
             using var respuesta = await peticion();
+
+            var texto = await respuesta.Content.ReadAsStringAsync();
+            System.Diagnostics.Debug.WriteLine(
+                $"{respuesta.RequestMessage?.Method} {respuesta.RequestMessage?.RequestUri} -> {(int)respuesta.StatusCode} {texto}");
+
             var datos = await LeerAsync(respuesta);
             return respuesta.IsSuccessStatusCode && datos != null
                 ? (datos, null)
@@ -61,7 +68,7 @@ public static class ApiClient
         {
             return (null, "La API no responde (tiempo de espera agotado).");
         }
-        catch (HttpRequestException ex)
+        catch (HttpRequestException ex) 
         {
             return (null, "No se pudo conectar con la API: " + ex.Message);
         }
@@ -75,7 +82,8 @@ public static class ApiClient
 
     private static string Mensaje(RespuestaApi datos, int codigo)
     {
+        if (codigo == 401 || codigo == 404) return "Pasahitza okerra";
         if (string.IsNullOrWhiteSpace(datos?.Message)) return $"Error {codigo}";
-        return string.IsNullOrWhiteSpace(datos.Detail) ? datos.Message : $"{datos.Message} ({datos.Detail})";
+        return string.IsNullOrWhiteSpace(datos.Detail) ? datos.Message : $"{datos.Detail}";
     }
 }
